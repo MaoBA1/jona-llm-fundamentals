@@ -5,11 +5,20 @@ dotenv.config();
 const gemini = new GoogleGenAI({}); // initializes the Gemini client and automatically loads the API key from the .env file
 
 const askGemini = async (userPrompt) => {
-  // TODO: implement
+  const response = await gemini.models.generateContent({
+    model: "gemini-2.0-flash",
+    contents: userPrompt,
+    config: {
+      thinkingConfig: {
+        thinkingBudget: 0,
+      },
+    },
+  });
+  return response.text;
 };
 
 const isPositiveReview = (llmResult) => {
-  // TODO: implement
+  return llmResult.toLowerCase().includes("positive");
 };
 
 const run = async () => {
