@@ -6,6 +6,8 @@ const gemini = new GoogleGenAI({}); // initialize the Gemini client and automati
 
 export const askGemini = async (model, userPrompt, systemPrompt) => {
   try {
+    console.log("systemPrompt: ", systemPrompt);
+    
     const result = await gemini.models.generateContent({
       model,
       contents: [
@@ -21,7 +23,7 @@ export const askGemini = async (model, userPrompt, systemPrompt) => {
 
     return result;
   } catch (error) {
-    console.error("Error generating content with LLM:", error);
+    console.error("Error generating content with LLM:", error.message);
     throw error;
   }
 };
