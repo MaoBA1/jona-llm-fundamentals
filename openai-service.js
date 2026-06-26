@@ -7,7 +7,13 @@ const baseURL = process.env.OLLAMA_BASE_URL || OLLAMA_BASE_URL;
 const apiKey = process.env.OLLAMA_API_KEY || OLLAMA_API_KEY;
 
 const openai = new OpenAI({ baseURL, apiKey });
-export const askOpenAI = async (model = "llama3.2", userPrompt, systemPrompt) => {
+export const askOpenAI = async (
+  model = "llama3.2",
+  userPrompt,
+  systemPrompt,
+  responseFormat,
+  temperature,
+) => {
   try {
     const result = await openai.chat.completions.create({
       model: model,
@@ -15,11 +21,8 @@ export const askOpenAI = async (model = "llama3.2", userPrompt, systemPrompt) =>
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
       ],
-      config: {
-        thinkingConfig: {
-          thinkingBudget: 0,
-        },
-      },
+      ...(responseFormat && { response_format: { type: responseFormat } }),
+      ...(temperature !== undefined && { temperature }),
     });
 
     return result;

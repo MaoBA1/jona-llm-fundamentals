@@ -15,6 +15,10 @@ const run = async () => {
   const response = await askGemini(model, userPrompt);
   const { text: responseText, usageMetadata } = response;
 
+  console.log("=".repeat(10) + " responseText " + "=".repeat(10));  
+  console.log(responseText);
+  console.log("=".repeat(20));
+  
   console.log("\n---\n");
   console.log(`Input tokens: ${usageMetadata.promptTokenCount}`);
   console.log(`Output tokens: ${usageMetadata.candidatesTokenCount}`);
