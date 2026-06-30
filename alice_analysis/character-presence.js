@@ -10,31 +10,30 @@ const extractRawText = (llmResult, apiMode) =>
     ? llmResult.choices[0].message.content
     : llmResult.candidates[0].content.parts[0].text;
 
-// Each phrase in the array represents a unique way the character appears in the text.
-// We use phrase count as a proxy for presence, then normalize to percentages across all characters.
-const calculatePercentages = (characterPhrases) => {
-  const totalPhrases = Object.values(characterPhrases).reduce((sum, phrases) => sum + phrases.length, 0);
+const calculatePercentages = (characterCounts) => {
+  const total = Object.values(characterCounts).reduce((sum, count) => sum + count, 0);
   return Object.fromEntries(
-    Object.entries(characterPhrases).map(([character, phrases]) => [
+    Object.entries(characterCounts).map(([character, count]) => [
       character,
-      ((phrases.length / totalPhrases) * 100).toFixed(2) + "%",
+      ((count / total) * 100).toFixed(2) + "%",
     ]),
   );
 };
 
-// Merges phrase arrays from multiple chunks per character, deduplicating with a Set
+
+// Sums phrase counts per character across all chunks — same phrase type appearing in multiple chunks
+// counts multiple times, reflecting how frequently a character is referenced throughout the text
 const mergeChunkResults = (chunkResults) => {
   const merged = {};
   for (const result of chunkResults) {
     for (const [character, phrases] of Object.entries(result)) {
-      if (!merged[character]) merged[character] = new Set();
-      phrases.forEach((p) => merged[character].add(p));
+      if (!merged[character]) merged[character] = 0;
+      merged[character] += phrases.length;
     }
   }
-  return Object.fromEntries(
-    Object.entries(merged).map(([character, set]) => [character, [...set]])
-  );
+  return merged;
 };
+
 
 // Wraps readline in a promise so we can use await for user input
 const askUser = (question) =>
@@ -65,11 +64,12 @@ async function analyzeCharacterPresence() {
   const responseFormat = "json_object";
   const characters = ["alice", "rabbit", "cat", "sister"];
 
-  // Split chapter into 50-word chunks — smaller chunks yield more accurate LLM identification
+  // Split chapter into at most 6 chunks to stay within Gemini free tier limits (5 req/min, 20 req/day)
   const words = CHAPTER_1_TEXT.trim().split(/\s+/);
+  const chunkSize = Math.ceil(words.length / 6);
   const chunks = [];
-  for (let i = 0; i < words.length; i += 50) {
-    chunks.push(words.slice(i, i + 50).join(" "));
+  for (let i = 0; i < words.length; i += chunkSize) {
+    chunks.push(words.slice(i, i + chunkSize).join(" "));
   }
 
   const systemPrompt = `
@@ -87,26 +87,20 @@ async function analyzeCharacterPresence() {
 
   console.log(`\nAnalyzing ${chunks.length} chunks...`);
 
-  // Step 1: send each chunk sequentially, passing identified phrases as context
-  // so the model can resolve pronouns that refer to characters introduced in earlier chunks
+  // Step 1: send each chunk independently — no context passed between chunks
+  // to avoid forcing pronoun assignments from earlier chunks onto later ones
   const chunkResults = [];
-  let context = {};
 
   for (let i = 0; i < chunks.length; i++) {
-    const contextNote = Object.keys(context).length > 0
-      ? `\nContext from previous chunks: ${JSON.stringify(context)}`
-      : "";
-    const userPrompt = `Characters: ${characters.join(", ")}${contextNote}\n\nText:\n${chunks[i]}`;
+    const userPrompt = `Characters: ${characters.join(", ")}\n\nText:\n${chunks[i]}`;
     const llmResult = await chosenService(model, userPrompt, systemPrompt, responseFormat, temperature);
     const rawText = extractRawText(llmResult, apiMode);
-    const result = parseJSONFromString(rawText, "object");
-    chunkResults.push(result);
-    // Update context with newly found phrases for the next chunk
-    for (const [character, phrases] of Object.entries(result)) {
-      if (!context[character]) context[character] = new Set();
-      phrases.forEach((p) => context[character].add(p));
-    }
+    chunkResults.push(parseJSONFromString(rawText, "object"));
+    console.log(chunkResults);
+    
     console.log(`  chunk ${i + 1}/${chunks.length} done`);
+    // Wait 5s between requests — LLM response takes ~2-3s, keeping total gap safely under 5 req/min
+    if (i < chunks.length - 1 || apiMode === "gemini") await new Promise((resolve) => setTimeout(resolve, 5000));
   }
 
   // Step 2: merge all chunk results and calculate presence percentages
