@@ -10,6 +10,17 @@ const extractRawText = (llmResult, apiMode) =>
     ? llmResult.choices[0].message.content
     : llmResult.candidates[0].content.parts[0].text;
 
+// Sums scores per character across all chunks
+const mergeChunkResults = (chunkResults) => {
+  const merged = {};
+  for (const result of chunkResults) {
+    for (const [character, score] of Object.entries(result)) {
+      merged[character] = (merged[character] || 0) + score;
+    }
+  }
+  return merged;
+};
+
 const calculatePercentages = (characterCounts) => {
   const total = Object.values(characterCounts).reduce((sum, count) => sum + count, 0);
   return Object.fromEntries(
@@ -19,21 +30,6 @@ const calculatePercentages = (characterCounts) => {
     ]),
   );
 };
-
-
-// Sums phrase counts per character across all chunks — same phrase type appearing in multiple chunks
-// counts multiple times, reflecting how frequently a character is referenced throughout the text
-const mergeChunkResults = (chunkResults) => {
-  const merged = {};
-  for (const result of chunkResults) {
-    for (const [character, phrases] of Object.entries(result)) {
-      if (!merged[character]) merged[character] = 0;
-      merged[character] += phrases.length;
-    }
-  }
-  return merged;
-};
-
 
 // Wraps readline in a promise so we can use await for user input
 const askUser = (question) =>
@@ -72,23 +68,24 @@ async function analyzeCharacterPresence() {
     chunks.push(words.slice(i, i + chunkSize).join(" "));
   }
 
+  // Each chunk gets a score per character rather than a phrase list —
+  // the model judges how present each character is in the passage as a whole
   const systemPrompt = `
-    You are a literary analysis assistant. Your job is to identify every word, phrase, or expression in a text that refers to a given character — including their name, pronouns, nicknames, and contextual references (e.g. "the girl", "she", "her").
-    Return ONLY a JSON object where each key is a character name from the provided list, and the value is an array of unique strings that refer to that character in the text. No explanations, no markdown, just raw JSON.
-    Example output:
-    {
-      "alice": ["Alice", "she", "her", "the girl", "the poor little thing"],
-      "rabbit": ["the Rabbit", "the White Rabbit", "he", "him"]
-    }
-    Only include characters from the list provided by the user. If a character does not appear in the text, return an empty array for them.
+    You are a literary analysis assistant. For each text chunk you receive, assign a presence score to each character in the provided list.
+    Score each character from 0 to 3:
+      0 = not present in this chunk
+      1 = briefly mentioned or referenced
+      2 = present but not the main focus
+      3 = the primary or dominant presence in this chunk
+    Return ONLY a JSON object with character names as keys and their scores as integer values. No explanations, no markdown, just raw JSON.
+    Example output: {"alice": 3, "rabbit": 1, "cat": 0, "sister": 0}
   `;
 
   const chosenService = apiMode === "openai" ? askOpenAI : askGemini;
 
   console.log(`\nAnalyzing ${chunks.length} chunks...`);
 
-  // Step 1: send each chunk independently — no context passed between chunks
-  // to avoid forcing pronoun assignments from earlier chunks onto later ones
+  // Step 1: score each chunk independently
   const chunkResults = [];
 
   for (let i = 0; i < chunks.length; i++) {
@@ -96,16 +93,14 @@ async function analyzeCharacterPresence() {
     const llmResult = await chosenService(model, userPrompt, systemPrompt, responseFormat, temperature);
     const rawText = extractRawText(llmResult, apiMode);
     chunkResults.push(parseJSONFromString(rawText, "object"));
-    console.log(chunkResults);
-    
     console.log(`  chunk ${i + 1}/${chunks.length} done`);
     // Wait 5s between requests — LLM response takes ~2-3s, keeping total gap safely under 5 req/min
-    if (i < chunks.length - 1 || apiMode === "gemini") await new Promise((resolve) => setTimeout(resolve, 5000));
+    if (i < chunks.length - 1) await new Promise((resolve) => setTimeout(resolve, 5000));
   }
 
-  // Step 2: merge all chunk results and calculate presence percentages
-  const mergedPhrases = mergeChunkResults(chunkResults);
-  const presencePercentages = calculatePercentages(mergedPhrases);
+  // Step 2: sum scores across all chunks and calculate presence percentages
+  const totalScores = mergeChunkResults(chunkResults);
+  const presencePercentages = calculatePercentages(totalScores);
   console.log("\nResult:");
   console.log(JSON.stringify(presencePercentages, null, 2));
 }
